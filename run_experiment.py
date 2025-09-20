@@ -12,7 +12,7 @@ from dataset import (
 from model import BidirectionalMLP
 from train import train
 from sample import sample_trajectories
-from utils import plot_trajectory_states, plot_trajectory_progression
+from utils import plot_trajectory_states, plot_and_save_loss, create_trajectory_animation
 
 # Map strings to generator classes
 GENERATOR_MAP = {
@@ -36,9 +36,9 @@ def parse_args():
                       help='Frequency for sine wave generator')
     
     # Model parameters
-    parser.add_argument('--hidden_dim', type=int, default=128,
+    parser.add_argument('--hidden_dim', type=int, default=512,
                       help='Hidden dimension of the model')
-    parser.add_argument('--num_hidden_layers', type=int, default=4,
+    parser.add_argument('--num_hidden_layers', type=int, default=5,
                       help='Number of hidden layers')
     
     # Training parameters
@@ -90,6 +90,7 @@ def main():
     # Create model
     model = BidirectionalMLP(
         frame_dim=2,
+        sequence_length=args.sequence_length,
         hidden_dim=args.hidden_dim,
         num_hidden_layers=args.num_hidden_layers
     ).to(device)
@@ -107,8 +108,11 @@ def main():
         'model_state_dict': model.state_dict(),
         'optimizer_state_dict': optimizer.state_dict(),
         'losses': losses,
-        'args': vars(args)  # Save experiment parameters
+        'args': vars(args)
     }, model_path, _use_new_zipfile_serialization=False)
+    
+    # Plot training loss
+    plot_and_save_loss(losses, f'visuals/{exp_name}_loss.png')
     
     # Sample from model
     print(f"\nSampling from model...")
@@ -127,16 +131,16 @@ def main():
         num_samples=args.num_samples,
         save_path=f'visuals/{exp_name}_trajectories.png'
     )
-    plot_trajectory_progression(
-        trajectories, 
-        num_samples=args.num_samples,
-        save_path=f'visuals/{exp_name}_progression.png'
+    create_trajectory_animation(
+        trajectories,
+        save_path=f'visuals/{exp_name}_animation.gif'
     )
     
     print(f"\nExperiment completed. Results saved with prefix: {exp_name}")
     print(f"- Model: {model_path}")
+    print(f"- Loss plot: visuals/{exp_name}_loss.png")
     print(f"- Trajectories: visuals/{exp_name}_trajectories.png")
-    print(f"- Progression: visuals/{exp_name}_progression.png")
+    print(f"- Animation: visuals/{exp_name}_animation.gif")
 
 if __name__ == "__main__":
     main()

@@ -51,7 +51,7 @@
 #     --num_epochs 400
 
 python run_experiment.py \
-    --generator constant \
+    --generator uniform_sine \
     --sequence_length 5 \
     --amplitude 1.0 \
     --hidden_dim 512 \
