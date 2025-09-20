@@ -1,65 +1,116 @@
 import torch
+import math
 import torch.nn as nn
 
-class FlowMatchingModel(nn.Module):
-    def __init__(self, hidden_size: int = 64):
-        """Initialize the flow matching model.
+class BidirectionalMLP(torch.nn.Module):
+    def __init__(self, frame_dim=2, hidden_dim=64, num_hidden_layers=3):
+        """Initialize model.
         
         Args:
-            hidden_size (int): Size of the hidden state in the RNN
+            frame_dim (int): Dimension of each frame
+            hidden_dim (int): Hidden layer dimension
+            num_hidden_layers (int): Number of hidden layers
         """
-        super().__init__()
+        super(BidirectionalMLP, self).__init__()
+        self.frame_dim = frame_dim
+        self.hidden_dim = hidden_dim
         
-        # Input size is 4: 2D point (x,y) + 2D noise (nx,ny)
-        self.rnn = nn.GRU(input_size=4, hidden_size=hidden_size, num_layers=2, batch_first=True)
+        # First layer projects input frame
+        self.projection = torch.nn.Linear(frame_dim, hidden_dim)
+        self.projection_activation = torch.nn.ReLU()
         
-        # MLP to predict the flow (velocity field)
-        self.mlp = nn.Sequential(
-            nn.Linear(hidden_size, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, hidden_size),
-            nn.ReLU(),
-            nn.Linear(hidden_size, 2)  # Output is 2D velocity
-        )
+        # Time encoding dimension
+        self.time_dim = hidden_dim
+        self.time_projection = torch.nn.Linear(hidden_dim, hidden_dim)
         
-    def forward(self, x: torch.Tensor, noise: torch.Tensor) -> torch.Tensor:
-        """Forward pass of the model.
+        # Network layers
+        self.layers = torch.nn.ModuleList()
+        self.layers.append(torch.nn.Linear(hidden_dim, hidden_dim))
+        self.layers.append(torch.nn.ReLU())
+        
+        for i in range(num_hidden_layers - 1):
+            self.layers.append(torch.nn.Linear(hidden_dim, hidden_dim))
+            self.layers.append(torch.nn.ReLU())
+        
+        # Output layer
+        self.layers.append(torch.nn.Linear(hidden_dim, frame_dim))
+
+    def position_encoding(self, t):
+        """Generate position encodings for time values.
         
         Args:
-            x (torch.Tensor): Shape (batch_size, sequence_length, 2) containing 2D points
-            noise (torch.Tensor): Shape (batch_size, sequence_length, 2) containing noise samples
+            t: Time tensor of shape [batch_size]
             
         Returns:
-            torch.Tensor: Shape (batch_size, sequence_length, 2) containing predicted velocities
+            Position encoding tensor of shape [batch_size, hidden_dim]
         """
-        # Concatenate points and noise
-        inputs = torch.cat([x, noise], dim=-1)
+        batch_size = t.shape[0]
         
-        # Pass through RNN
-        hidden_states, _ = self.rnn(inputs)
+        position_encoding = torch.zeros(batch_size, self.time_dim, device=t.device)
         
-        # Predict velocities using MLP
-        velocities = self.mlp(hidden_states)
+        half_dim = self.time_dim // 2
+        frequencies = torch.exp(
+            torch.arange(0, half_dim, device=t.device) * 
+            (-math.log(10000.0) / (half_dim - 1))
+        )
         
-        return velocities
-    
-    def sample(self, noise: torch.Tensor, num_steps: int = 100) -> torch.Tensor:
-        """Sample a trajectory starting from noise.
+        t_expanded = t.view(batch_size, 1)
+        args = t_expanded * frequencies
+        
+        position_encoding[:, 0::2] = torch.sin(args)
+        position_encoding[:, 1::2] = torch.cos(args)
+        
+        return position_encoding
+
+    def forward(self, x, t):
+        """Forward pass predicting velocities.
         
         Args:
-            noise (torch.Tensor): Shape (batch_size, sequence_length, 2) initial noise
+            x (torch.Tensor): Points of shape (batch_size, num_frames, frame_dim)
+            t (torch.Tensor): Time of shape (batch_size,)
+            
+        Returns:
+            torch.Tensor: Velocities of shape (batch_size, num_frames, frame_dim)
+        """
+        batch_size, num_frames, _ = x.shape
+        
+        # Project each frame independently
+        x = self.projection(x)  # Shape: (batch_size, num_frames, hidden_dim)
+        x = self.projection_activation(x)
+        
+        # Encode time
+        t_encoding = self.position_encoding(t)  # Shape: (batch_size, hidden_dim)
+        t_encoding = self.time_projection(t_encoding)
+        
+        # Add time encoding to each frame
+        x = x + t_encoding.unsqueeze(1)  # Broadcasting to each frame
+        
+        # Pass through network layers
+        for layer in self.layers:
+            x = layer(x)
+        
+        return x
+    
+    def sample(self, noise: torch.Tensor, num_steps: int = 100) -> torch.Tensor:
+        """Sample trajectories using Euler integration.
+        
+        Args:
+            noise (torch.Tensor): Shape (batch_size, num_frames, frame_dim) initial noise
             num_steps (int): Number of steps for Euler integration
             
         Returns:
-            torch.Tensor: Shape (batch_size, sequence_length, 2) containing sampled trajectories
+            torch.Tensor: Shape (batch_size, num_frames, frame_dim) containing sampled points
         """
         dt = 1.0 / num_steps
         current = noise.clone()
         
         with torch.no_grad():
-            for _ in range(num_steps):
+            for step in range(num_steps):
+                # Current time in [0, 1]
+                t = torch.full((current.shape[0],), step * dt, device=current.device)
+                
                 # Get velocity field
-                velocity = self(current, noise)
+                velocity = self(current, t)
                 
                 # Euler integration step
                 current = current + velocity * dt

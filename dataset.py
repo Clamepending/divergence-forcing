@@ -69,17 +69,49 @@ class SequenceDataset(Dataset):
         """
         return self.data_generator.generate_sequence()
 
+class UniformSineGenerator(DataGenerator):
+    def __init__(self, sequence_length: int = 5, amplitude: float = 1.0):
+        """Initialize uniform sine wave generator.
+        
+        Args:
+            sequence_length (int): Length of the sequence to generate
+            amplitude (float): Amplitude of the sine wave
+        """
+        self.sequence_length = sequence_length
+        self.amplitude = amplitude
+        
+    def generate_sequence(self) -> torch.Tensor:
+        # Sample initial x from uniform[-2,1]
+        x_0 = torch.rand(1) * 3 - 2  # Uniform[-2,1]
+        
+        # Generate x sequence: x_i = x_0 + i/N
+        i = torch.arange(self.sequence_length, dtype=torch.float32)
+        x = x_0 + i / (self.sequence_length - 1)
+        
+        # Sample random phase from uniform[-pi, pi]
+        phi = torch.rand(1) * 2 * torch.pi - torch.pi
+        
+        # Generate y sequence: y_i = sin(pi*x_i + phi)
+        y = self.amplitude * torch.sin(torch.pi * x + phi)
+        
+        # Stack x and y coordinates
+        return torch.stack([x, y], dim=1)
+
 # Example usage:
 if __name__ == "__main__":
-    # Example with constant point
+    # Test generators
     point = torch.tensor([1.0, 1.0])
     const_gen = ConstantPointGenerator(point)
-    const_dataset = SequenceDataset(const_gen, size=100)
-    
-    # Example with sine wave
     sine_gen = SineWaveGenerator(amplitude=1.0, frequency=2.0)
-    sine_dataset = SequenceDataset(sine_gen, size=100)
+    uniform_sine_gen = UniformSineGenerator(sequence_length=5, amplitude=1.0)
     
-    # Test getting items
+    # Create datasets
+    const_dataset = SequenceDataset(const_gen, size=100)
+    sine_dataset = SequenceDataset(sine_gen, size=100)
+    uniform_sine_dataset = SequenceDataset(uniform_sine_gen, size=100)
+    
+    # Print shapes for verification
+    print("Sequence shapes:")
     print("Constant sequence shape:", const_dataset[0].shape)
     print("Sine sequence shape:", sine_dataset[0].shape)
+    print("Uniform sine sequence shape:", uniform_sine_dataset[0].shape)
