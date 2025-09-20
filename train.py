@@ -78,7 +78,7 @@ def main():
     # Create dataset
     data_generator = UniformSineGenerator(sequence_length=5, amplitude=1.0)
     dataset = SequenceDataset(data_generator, size=1000)
-    train_loader = DataLoader(dataset, batch_size=32, shuffle=True)
+    train_loader = DataLoader(dataset, batch_size=128, shuffle=True)
     
     # Create model and optimizer
     model = BidirectionalMLP(
