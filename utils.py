@@ -39,10 +39,22 @@ def create_trajectory_animation(trajectories, save_path='visuals/trajectory.gif'
         ax.grid(True)
         
         # Plot each sequence
+        colors = plt.cm.rainbow(np.linspace(0, 1, trajectories.shape[1]))
         for i in range(trajectories.shape[1]):  # For each sample
             sequence = trajectories[frame, i]
-            ax.scatter(sequence[:, 0], sequence[:, 1], alpha=0.6, s=50)
-            ax.plot(sequence[:, 0], sequence[:, 1], alpha=0.3)
+            color = colors[i]
+            
+            # Plot lines connecting points
+            ax.plot(sequence[:, 0], sequence[:, 1], alpha=0.3, 
+                   color=color, linestyle='--')
+            
+            # Plot points - only first point has outline
+            for j in range(sequence.shape[0]):
+                ax.scatter(sequence[j, 0], sequence[j, 1], 
+                         alpha=0.6, s=100,
+                         facecolor=color,
+                         edgecolor='black' if j == 0 else 'none',
+                         linewidth=2)
             
         ax.set_title(f't = {frame/(trajectories.shape[0]-1):.2f}')
         return []
@@ -61,45 +73,39 @@ def plot_trajectory_states(trajectories, num_samples, save_path='visuals/sampled
     num_steps = trajectories.shape[0] - 1
     plt.figure(figsize=(15, 5))
     
-    # Plot initial noise distribution
-    plt.subplot(131)
-    for i in range(num_samples):
-        sequence = trajectories[0, i]
-        plt.scatter(sequence[:, 0], sequence[:, 1], alpha=0.6, s=50)
-        plt.plot(sequence[:, 0], sequence[:, 1], alpha=0.3)
-    plt.title('Initial Noise')
-    plt.xlabel('X')
-    plt.ylabel('Y')
-    plt.grid(True)
-    plt.xlim(-3, 3)
-    plt.ylim(-3, 3)
+    # Generate colors for sequences
+    colors = plt.cm.rainbow(np.linspace(0, 1, num_samples))
     
-    # Plot intermediate state
-    mid_idx = num_steps // 2
-    plt.subplot(132)
-    for i in range(num_samples):
-        sequence = trajectories[mid_idx, i]
-        plt.scatter(sequence[:, 0], sequence[:, 1], alpha=0.6, s=50)
-        plt.plot(sequence[:, 0], sequence[:, 1], alpha=0.3)
-    plt.title(f'Intermediate (t={mid_idx/num_steps:.2f})')
-    plt.xlabel('X')
-    plt.ylabel('Y')
-    plt.grid(True)
-    plt.xlim(-3, 3)
-    plt.ylim(-3, 3)
-    
-    # Plot final samples
-    plt.subplot(133)
-    for i in range(num_samples):
-        sequence = trajectories[-1, i]
-        plt.scatter(sequence[:, 0], sequence[:, 1], alpha=0.6, s=50)
-        plt.plot(sequence[:, 0], sequence[:, 1], alpha=0.3)
-    plt.title('Final Samples')
-    plt.xlabel('X')
-    plt.ylabel('Y')
-    plt.grid(True)
-    plt.xlim(-3, 3)
-    plt.ylim(-3, 3)
+    # Plot states at different times
+    for idx, (t_idx, title) in enumerate([
+        (0, 'Initial Noise'),
+        (num_steps // 2, f'Intermediate (t={0.5:.2f})'),
+        (-1, 'Final Samples')
+    ], 1):
+        plt.subplot(1, 3, idx)
+        
+        for i in range(num_samples):
+            sequence = trajectories[t_idx, i]
+            color = colors[i]
+            
+            # Plot connecting lines
+            plt.plot(sequence[:, 0], sequence[:, 1], alpha=0.3, 
+                    color=color, linestyle='--')
+            
+            # Plot points - only first point has outline
+            for j in range(sequence.shape[0]):
+                plt.scatter(sequence[j, 0], sequence[j, 1],
+                          alpha=0.6, s=100,
+                          facecolor=color,
+                          edgecolor='black' if j == 0 else 'none',
+                          linewidth=2)
+        
+        plt.title(title)
+        plt.xlabel('X')
+        plt.ylabel('Y')
+        plt.grid(True)
+        plt.xlim(-3, 3)
+        plt.ylim(-3, 3)
     
     plt.tight_layout()
     plt.savefig(save_path)

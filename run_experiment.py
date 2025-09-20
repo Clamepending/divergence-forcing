@@ -10,6 +10,7 @@ from dataset import (
     UniformSineGenerator
 )
 from model import BidirectionalMLP
+from ar_transformer import AR_Transformer
 from train import train
 from sample import sample_trajectories
 from utils import plot_trajectory_states, plot_and_save_loss, create_trajectory_animation
@@ -36,10 +37,18 @@ def parse_args():
                       help='Frequency for sine wave generator')
     
     # Model parameters
+    parser.add_argument('--model_type', type=str, default='mlp',
+                      choices=['mlp', 'transformer'],
+                      help='Type of model to use (mlp or transformer)')
     parser.add_argument('--hidden_dim', type=int, default=512,
                       help='Hidden dimension of the model')
     parser.add_argument('--num_hidden_layers', type=int, default=5,
                       help='Number of hidden layers')
+    # Transformer-specific parameters
+    parser.add_argument('--time_embed_dim', type=int, default=16,
+                      help='Time embedding dimension for transformer')
+    parser.add_argument('--num_heads', type=int, default=2,
+                      help='Number of attention heads for transformer')
     
     # Training parameters
     parser.add_argument('--batch_size', type=int, default=512,
@@ -71,7 +80,11 @@ def main():
     os.makedirs("visuals", exist_ok=True)
     
     # Create experiment name
-    exp_name = f"{args.generator}_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}"
+    # Create experiment name with model type
+    if args.model_type == 'mlp':
+        exp_name = f"{args.generator}_mlp_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}"
+    else:
+        exp_name = f"{args.generator}_transformer_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}_heads{args.num_heads}"
     
     # Initialize data generator
     generator_class = GENERATOR_MAP[args.generator]
@@ -88,12 +101,22 @@ def main():
     train_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
     
     # Create model
-    model = BidirectionalMLP(
-        frame_dim=2,
-        sequence_length=args.sequence_length,
-        hidden_dim=args.hidden_dim,
-        num_hidden_layers=args.num_hidden_layers
-    ).to(device)
+    if args.model_type == 'mlp':
+        model = BidirectionalMLP(
+            frame_dim=2,
+            sequence_length=args.sequence_length,
+            hidden_dim=args.hidden_dim,
+            num_hidden_layers=args.num_hidden_layers
+        ).to(device)
+    else:  # transformer
+        model = AR_Transformer(
+            frame_dim=2,
+            sequence_length=args.sequence_length,
+            hidden_dim=args.hidden_dim,
+            time_embed_dim=args.time_embed_dim,
+            num_layers=args.num_hidden_layers,
+            num_heads=args.num_heads
+        ).to(device)
     
     # Create optimizer
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)

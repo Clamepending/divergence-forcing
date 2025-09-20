@@ -1,0 +1,177 @@
+import torch
+import torch.nn as nn
+import math
+
+class TimeAdaptiveLayerNorm(nn.Module):
+    def __init__(self, hidden_dim, time_embed_dim):
+        super().__init__()
+        self.hidden_dim = hidden_dim
+        
+        # MLP to predict layernorm parameters from time embedding
+        self.time_mlp = nn.Sequential(
+            nn.Linear(time_embed_dim, hidden_dim * 2),  # For scale and bias
+            nn.SiLU(),
+            nn.Linear(hidden_dim * 2, hidden_dim * 2)
+        )
+        
+        # Default parameters (used for initialization)
+        self.scale = nn.Parameter(torch.ones(hidden_dim))
+        self.bias = nn.Parameter(torch.zeros(hidden_dim))
+        
+    def forward(self, x, time_embed):
+        # Get adaptive scale and bias from time embedding
+        time_params = self.time_mlp(time_embed)
+        time_scale, time_bias = time_params.chunk(2, dim=-1)
+        
+        # Combine with learned parameters
+        scale = self.scale * (1 + time_scale)
+        bias = self.bias + time_bias
+        
+        # Apply layer normalization
+        mean = x.mean(dim=-1, keepdim=True)
+        var = x.var(dim=-1, keepdim=True, unbiased=False)
+        
+        x_norm = (x - mean) / torch.sqrt(var + 1e-5)
+        return x_norm * scale.unsqueeze(1) + bias.unsqueeze(1)
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self, hidden_dim, num_heads=4, dropout=0.1):
+        super().__init__()
+        assert hidden_dim % num_heads == 0
+        
+        self.hidden_dim = hidden_dim
+        self.num_heads = num_heads
+        self.head_dim = hidden_dim // num_heads
+        
+        # QKV projection
+        self.qkv = nn.Linear(hidden_dim, hidden_dim * 3)
+        self.proj = nn.Linear(hidden_dim, hidden_dim)
+        self.dropout = nn.Dropout(dropout)
+        
+        # Causal mask
+        self.register_buffer(
+            "mask",
+            torch.triu(torch.ones(1024, 1024), diagonal=1).bool()
+        )
+        
+    def forward(self, x):
+        B, L, D = x.shape
+        
+        # QKV projection and reshape
+        qkv = self.qkv(x)
+        q, k, v = qkv.chunk(3, dim=-1)
+        
+        q = q.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        k = k.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
+        
+        # Attention with causal mask
+        scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_dim)
+        scores = scores.masked_fill(self.mask[:L, :L], float('-inf'))
+        attn = torch.softmax(scores, dim=-1)
+        attn = self.dropout(attn)
+        
+        # Combine heads and project
+        x = (attn @ v).transpose(1, 2).reshape(B, L, D)
+        x = self.proj(x)
+        return x
+
+class TransformerBlock(nn.Module):
+    def __init__(self, hidden_dim, time_embed_dim, num_heads=4, dropout=0.1):
+        super().__init__()
+        self.ln1 = TimeAdaptiveLayerNorm(hidden_dim, time_embed_dim)
+        self.attn = CausalSelfAttention(hidden_dim, num_heads, dropout)
+        self.ln2 = TimeAdaptiveLayerNorm(hidden_dim, time_embed_dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim * 4),
+            nn.SiLU(),
+            nn.Linear(hidden_dim * 4, hidden_dim),
+            nn.Dropout(dropout)
+        )
+        
+    def forward(self, x, time_embed):
+        x = x + self.attn(self.ln1(x, time_embed))
+        x = x + self.mlp(self.ln2(x, time_embed))
+        return x
+
+class AR_Transformer(nn.Module):
+    def __init__(
+        self,
+        frame_dim=2,
+        sequence_length=5,
+        hidden_dim=8,
+        time_embed_dim=16,
+        num_layers=3,
+        num_heads=2,
+        dropout=0.1
+    ):
+        super().__init__()
+        self.frame_dim = frame_dim
+        self.sequence_length = sequence_length
+        self.hidden_dim = hidden_dim
+        self.time_embed_dim = time_embed_dim
+        
+        # Input projection
+        self.input_proj = nn.Linear(frame_dim, hidden_dim)
+        
+        # Sinusoidal time embedding
+        self.time_embed = nn.Sequential(
+            SinusoidalTimeEmbedding(time_embed_dim),
+            nn.Linear(time_embed_dim, time_embed_dim * 2),
+            nn.SiLU(),
+            nn.Linear(time_embed_dim * 2, time_embed_dim)
+        )
+        
+        # Transformer blocks
+        self.blocks = nn.ModuleList([
+            TransformerBlock(hidden_dim, time_embed_dim, num_heads, dropout)
+            for _ in range(num_layers)
+        ])
+        
+        # Output projection
+        self.output_proj = nn.Linear(hidden_dim, frame_dim)
+        
+    def forward(self, x, t):
+        B = x.shape[0]
+        
+        # Project input
+        x = self.input_proj(x)  # Shape: [B, L, D]
+        
+        # Time embedding
+        t_embed = self.time_embed(t)  # Shape: [B, time_embed_dim]
+        
+        # Apply transformer blocks
+        for block in self.blocks:
+            x = block(x, t_embed)
+        
+        # Project to velocities
+        velocities = self.output_proj(x)  # Shape: [B, L, frame_dim]
+        
+        return velocities
+    
+    def sample(self, noise: torch.Tensor, num_steps: int = 100) -> torch.Tensor:
+        """Sample trajectories using Euler integration."""
+        dt = 1.0 / num_steps
+        current = noise.clone()
+        
+        with torch.no_grad():
+            for step in range(num_steps):
+                t = torch.full((current.shape[0],), step * dt, device=current.device)
+                velocity = self(current, t)
+                current = current + velocity * dt
+                
+        return current
+
+class SinusoidalTimeEmbedding(nn.Module):
+    def __init__(self, dim):
+        super().__init__()
+        self.dim = dim
+        
+    def forward(self, t):
+        device = t.device
+        half_dim = self.dim // 2
+        embeddings = math.log(10000) / (half_dim - 1)
+        embeddings = torch.exp(torch.arange(half_dim, device=device) * -embeddings)
+        embeddings = t[:, None] * embeddings[None, :]
+        embeddings = torch.cat((embeddings.sin(), embeddings.cos()), dim=-1)
+        return embeddings
