@@ -11,6 +11,7 @@ from dataset import (
 )
 from model import BidirectionalMLP
 from ar_transformer import AR_Transformer
+from bidirectional_transformer import BidirectionalTransformer
 from train import train
 from sample import sample_trajectories
 from utils import plot_trajectory_states, plot_and_save_loss, create_trajectory_animation
@@ -38,8 +39,8 @@ def parse_args():
     
     # Model parameters
     parser.add_argument('--model_type', type=str, default='mlp',
-                      choices=['mlp', 'transformer'],
-                      help='Type of model to use (mlp or transformer)')
+                      choices=['mlp', 'ar_transformer', 'bidirectional_transformer'],
+                      help='Type of model to use (mlp, ar_transformer, or bidirectional_transformer)')
     parser.add_argument('--hidden_dim', type=int, default=512,
                       help='Hidden dimension of the model')
     parser.add_argument('--num_hidden_layers', type=int, default=5,
@@ -83,8 +84,10 @@ def main():
     # Create experiment name with model type
     if args.model_type == 'mlp':
         exp_name = f"{args.generator}_mlp_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}"
-    else:
-        exp_name = f"{args.generator}_transformer_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}_heads{args.num_heads}"
+    elif args.model_type == 'ar_transformer':
+        exp_name = f"{args.generator}_autoregressive_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}_heads{args.num_heads}"
+    else:  # bidirectional_transformer
+        exp_name = f"{args.generator}_bidirectional_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_hidden_layers}_heads{args.num_heads}"
     
     # Initialize data generator
     generator_class = GENERATOR_MAP[args.generator]
@@ -108,8 +111,17 @@ def main():
             hidden_dim=args.hidden_dim,
             num_hidden_layers=args.num_hidden_layers
         ).to(device)
-    else:  # transformer
+    elif args.model_type == 'ar_transformer':
         model = AR_Transformer(
+            frame_dim=2,
+            sequence_length=args.sequence_length,
+            hidden_dim=args.hidden_dim,
+            time_embed_dim=args.time_embed_dim,
+            num_layers=args.num_hidden_layers,
+            num_heads=args.num_heads
+        ).to(device)
+    else:  # bidirectional_transformer
+        model = BidirectionalTransformer(
             frame_dim=2,
             sequence_length=args.sequence_length,
             hidden_dim=args.hidden_dim,
