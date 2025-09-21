@@ -4,7 +4,7 @@ import numpy as np
 from model import BidirectionalMLP
 from ar_transformer import AR_Transformer
 from bidirectional_transformer import BidirectionalTransformer
-from utils import create_causal_noise_animation
+from utils import create_causal_noise_animation, plot_trajectory_states
 
 def sample_trajectories_causal_noise_masking(
     model,
@@ -132,15 +132,28 @@ def main():
     print(f"Trajectories shape: {trajectories.shape}")
     print(f"Noise levels shape: {noise_levels.shape}")
     
-    # Create visualization
-    output_path = f'visuals/{args.output_name}.gif'
+    # Create animation
+    gif_path = f'visuals/{args.output_name}_gap{args.sequential_noise_gap:.2f}.gif'
     create_causal_noise_animation(
         trajectories,
         noise_levels,
-        save_path=output_path
+        save_path=gif_path,
+        method_name="Diffusion Forcing with Causal Noise Masking",
+        gap_value=args.sequential_noise_gap
     )
     
-    print(f"\nVisualization saved as: {output_path}")
+    # Create static visualization of key frames
+    states_path = f'visuals/{args.output_name}_gap{args.sequential_noise_gap:.2f}_states.png'
+    plot_trajectory_states(
+        trajectories,
+        args.num_samples,
+        save_path=states_path,
+        method_name="Diffusion Forcing with Causal Noise Masking",
+        gap_value=args.sequential_noise_gap
+    )
+    
+    print(f"\nAnimation saved as: {gif_path}")
+    print(f"State plots saved as: {states_path}")
 
 if __name__ == "__main__":
     main()

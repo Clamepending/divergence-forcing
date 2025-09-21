@@ -66,8 +66,13 @@ def create_trajectory_animation(trajectories, save_path='visuals/trajectory.gif'
     anim.save(save_path, writer=writer)
     plt.close()
 
-def plot_trajectory_states(trajectories, num_samples, save_path='visuals/sampled_trajectories.png'):
-    """Plot initial, intermediate and final states of trajectories."""
+def plot_trajectory_states(trajectories, num_samples, save_path='visuals/sampled_trajectories.png', method_name="", gap_value=None):
+    """Plot initial, intermediate and final states of trajectories.
+    
+    Args:
+        method_name: Name of the sampling method for the title
+        gap_value: Sequential noise gap value for the title
+    """
     num_steps = trajectories.shape[0] - 1
     plt.figure(figsize=(15, 5))
     
@@ -104,6 +109,9 @@ def plot_trajectory_states(trajectories, num_samples, save_path='visuals/sampled
         plt.grid(True)
         plt.xlim(-3, 3)
         plt.ylim(-3, 3)
+    
+    if method_name and gap_value is not None:
+        plt.suptitle(f"{method_name} (Sequential Gap = {gap_value:.2f})", y=1.05)
     
     plt.tight_layout()
     plt.savefig(save_path)
@@ -181,12 +189,14 @@ def create_AR_animation(trajectories, save_path='visuals/ar_sampling.gif'):
     anim.save(save_path, writer=writer)
     plt.close()
 
-def create_causal_noise_animation(trajectories, noise_levels, save_path='visuals/causal_noise_sampling.gif'):
+def create_causal_noise_animation(trajectories, noise_levels, save_path='visuals/causal_noise_sampling.gif', method_name="", gap_value=None):
     """Create animation showing cascading denoising pattern.
     
     Args:
         trajectories: numpy array of shape [num_steps, num_samples, sequence_length, frame_dim]
         noise_levels: numpy array of shape [num_steps, num_samples, sequence_length]
+        method_name: Name of the sampling method for the title
+        gap_value: Sequential noise gap value for the title
     """
     fig, ax = plt.subplots(figsize=(8, 8))
     colors = plt.cm.rainbow(np.linspace(0, 1, trajectories.shape[1]))
@@ -227,8 +237,11 @@ def create_causal_noise_animation(trajectories, noise_levels, save_path='visuals
                 ax.text(sequence[j, 0], sequence[j, 1] + 0.2, 
                        f'{noise:.2f}', ha='center', va='bottom')
         
-        # Add frame number
-        ax.set_title(f'Step {frame}/{trajectories.shape[0]-1}')
+        # Add frame number and method info
+        title = f'Step {frame}/{trajectories.shape[0]-1}'
+        if method_name and gap_value is not None:
+            title = f'{method_name} (Gap = {gap_value:.2f})\n{title}'
+        ax.set_title(title)
         
         return []
     
