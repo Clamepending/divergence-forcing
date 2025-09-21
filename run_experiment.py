@@ -14,6 +14,7 @@ from ar_transformer import AR_Transformer
 from bidirectional_transformer import BidirectionalTransformer
 from train import train
 from sample_lockstep import sample_trajectories_lockstep
+from sample_AR import sample_trajectories_AR
 from utils import plot_trajectory_states, plot_and_save_loss, create_trajectory_animation
 
 # Map strings to generator classes
@@ -66,6 +67,8 @@ def parse_args():
                       help='Number of sequences to sample')
     parser.add_argument('--num_steps', type=int, default=100,
                       help='Number of steps for Euler integration')
+    parser.add_argument('--sample_bidirectionally', action='store_true',
+                      help='Use bidirectional (lockstep) sampling instead of autoregressive')
     
     return parser.parse_args()
 
@@ -150,15 +153,26 @@ def main():
     plot_and_save_loss(losses, f'visuals/{exp_name}_loss.png')
     
     # Sample from model
-    print(f"\nSampling from model...")
-    trajectories = sample_trajectories(
-        model,
-        num_samples=args.num_samples,
-        num_steps=args.num_steps,
-        sequence_length=args.sequence_length,
-        frame_dim=2,
-        device=device
-    )
+    print(f"\nSampling from model {'bidirectionally' if args.sample_bidirectionally else 'autoregressively'}...")
+    
+    if args.sample_bidirectionally:
+        trajectories = sample_trajectories_lockstep(
+            model,
+            num_samples=args.num_samples,
+            num_steps=args.num_steps,
+            sequence_length=args.sequence_length,
+            frame_dim=2,
+            device=device
+        )
+    else:
+        trajectories = sample_trajectories_AR(
+            model,
+            num_samples=args.num_samples,
+            num_steps=args.num_steps,
+            sequence_length=args.sequence_length,
+            frame_dim=2,
+            device=device
+        )
     
     # Create visualizations
     plot_trajectory_states(

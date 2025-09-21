@@ -1,6 +1,5 @@
 import matplotlib.pyplot as plt
 import numpy as np
-import os
 from matplotlib.animation import FuncAnimation, PillowWriter
 
 def plot_and_save_loss(losses, save_path='visuals/training_loss.png'):
@@ -24,6 +23,7 @@ def create_trajectory_animation(trajectories, save_path='visuals/trajectory.gif'
         save_path: path to save the gif
     """
     fig, ax = plt.subplots(figsize=(8, 8))
+    colors = plt.cm.rainbow(np.linspace(0, 1, trajectories.shape[1]))
     
     def init():
         ax.clear()
@@ -38,8 +38,6 @@ def create_trajectory_animation(trajectories, save_path='visuals/trajectory.gif'
         ax.set_ylim(-3, 3)
         ax.grid(True)
         
-        # Plot each sequence
-        colors = plt.cm.rainbow(np.linspace(0, 1, trajectories.shape[1]))
         for i in range(trajectories.shape[1]):  # For each sample
             sequence = trajectories[frame, i]
             color = colors[i]
@@ -109,4 +107,76 @@ def plot_trajectory_states(trajectories, num_samples, save_path='visuals/sampled
     
     plt.tight_layout()
     plt.savefig(save_path)
+    plt.close()
+
+def create_AR_animation(trajectories, save_path='visuals/ar_sampling.gif'):
+    """Create animation showing autoregressive generation.
+    
+    Args:
+        trajectories: numpy array of shape [num_steps, num_samples, sequence_length, frame_dim]
+    """
+    fig, ax = plt.subplots(figsize=(8, 8))
+    colors = plt.cm.rainbow(np.linspace(0, 1, trajectories.shape[1]))
+    
+    def init():
+        ax.clear()
+        ax.set_xlim(-3, 3)
+        ax.set_ylim(-3, 3)
+        ax.grid(True)
+        return []
+    
+    def update(frame):
+        ax.clear()
+        ax.set_xlim(-3, 3)
+        ax.set_ylim(-3, 3)
+        ax.grid(True)
+        
+        # For each sequence
+        for i in range(trajectories.shape[1]):
+            sequence = trajectories[frame, i]
+            color = colors[i]
+            
+            # Plot connecting lines
+            ax.plot(sequence[:, 0], sequence[:, 1], alpha=0.3, 
+                   color=color, linestyle='--')
+            
+            # Calculate which frame is currently being denoised
+            total_steps = trajectories.shape[0] - 1  # -1 for initial state
+            sequence_length = trajectories.shape[2]
+            steps_per_frame = total_steps // sequence_length
+            current_frame = min(frame // steps_per_frame, sequence_length - 1)
+            
+            # Plot points - highlight the frame being denoised
+            for j in range(sequence_length):
+                if j <= current_frame:
+                    # Denoised or currently denoising frames
+                    ax.scatter(sequence[j, 0], sequence[j, 1],
+                             alpha=0.6, s=100,
+                             facecolor=color,
+                             edgecolor='black' if j == current_frame else 'none',
+                             linewidth=2)
+                else:
+                    # Still noise frames
+                    ax.scatter(sequence[j, 0], sequence[j, 1],
+                             alpha=0.3, s=100,
+                             color='gray',
+                             marker='x')
+        
+        # Add timestep to title
+        if frame == 0:
+            ax.set_title('Initial Noise')
+        else:
+            current_frame = (frame - 1) // steps_per_frame
+            current_step = (frame - 1) % steps_per_frame
+            ax.set_title(f'Denoising frame {current_frame + 1}: step {current_step + 1}/{steps_per_frame}')
+        
+        return []
+    
+    anim = FuncAnimation(
+        fig, update, init_func=init, frames=trajectories.shape[0],
+        interval=50, blit=True
+    )
+    
+    writer = PillowWriter(fps=20)
+    anim.save(save_path, writer=writer)
     plt.close()
