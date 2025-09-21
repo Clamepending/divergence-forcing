@@ -4,7 +4,7 @@ import numpy as np
 from model import BidirectionalMLP
 from utils import plot_trajectory_states, create_trajectory_animation
 
-def sample_trajectories(
+def sample_trajectories_lockstep(
     model: BidirectionalMLP,
     num_samples: int,
     num_steps: int = 100,
@@ -48,7 +48,7 @@ def main():
     num_samples = 5
     
     # Sample trajectories
-    trajectories = sample_trajectories(
+    trajectories = sample_trajectories_lockstep(
         model,
         num_samples=num_samples,
         num_steps=100,

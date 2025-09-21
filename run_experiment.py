@@ -13,7 +13,7 @@ from model import BidirectionalMLP
 from ar_transformer import AR_Transformer
 from bidirectional_transformer import BidirectionalTransformer
 from train import train
-from sample import sample_trajectories
+from sample_lockstep import sample_trajectories_lockstep
 from utils import plot_trajectory_states, plot_and_save_loss, create_trajectory_animation
 
 # Map strings to generator classes
