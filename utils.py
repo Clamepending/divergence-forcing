@@ -180,3 +180,63 @@ def create_AR_animation(trajectories, save_path='visuals/ar_sampling.gif'):
     writer = PillowWriter(fps=20)
     anim.save(save_path, writer=writer)
     plt.close()
+
+def create_causal_noise_animation(trajectories, noise_levels, save_path='visuals/causal_noise_sampling.gif'):
+    """Create animation showing cascading denoising pattern.
+    
+    Args:
+        trajectories: numpy array of shape [num_steps, num_samples, sequence_length, frame_dim]
+        noise_levels: numpy array of shape [num_steps, num_samples, sequence_length]
+    """
+    fig, ax = plt.subplots(figsize=(8, 8))
+    colors = plt.cm.rainbow(np.linspace(0, 1, trajectories.shape[1]))
+    
+    def init():
+        ax.clear()
+        ax.set_xlim(-3, 3)
+        ax.set_ylim(-3, 3)
+        ax.grid(True)
+        return []
+    
+    def update(frame):
+        ax.clear()
+        ax.set_xlim(-3, 3)
+        ax.set_ylim(-3, 3)
+        ax.grid(True)
+        
+        # For each sequence
+        for i in range(trajectories.shape[1]):
+            sequence = trajectories[frame, i]
+            color = colors[i]
+            
+            # Plot connecting lines
+            ax.plot(sequence[:, 0], sequence[:, 1], alpha=0.3, 
+                   color=color, linestyle='--')
+            
+            # Plot points with noise indicators
+            for j in range(sequence.shape[0]):
+                noise = noise_levels[frame, i, j]
+                # Point gets more opaque as noise decreases
+                ax.scatter(sequence[j, 0], sequence[j, 1],
+                         alpha=0.6 + 0.4 * (1 - noise),  # More opaque when clean
+                         s=100,
+                         facecolor=color,
+                         edgecolor='black' if noise > 0 else 'none',  # Outline if still noisy
+                         linewidth=2)
+                # Add noise level text
+                ax.text(sequence[j, 0], sequence[j, 1] + 0.2, 
+                       f'{noise:.2f}', ha='center', va='bottom')
+        
+        # Add frame number
+        ax.set_title(f'Step {frame}/{trajectories.shape[0]-1}')
+        
+        return []
+    
+    anim = FuncAnimation(
+        fig, update, init_func=init, frames=trajectories.shape[0],
+        interval=50, blit=True
+    )
+    
+    writer = PillowWriter(fps=20)
+    anim.save(save_path, writer=writer)
+    plt.close()
