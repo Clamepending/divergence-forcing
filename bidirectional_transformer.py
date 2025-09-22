@@ -19,20 +19,25 @@ class TimeAdaptiveLayerNorm(nn.Module):
         self.bias = nn.Parameter(torch.zeros(hidden_dim))
         
     def forward(self, x, time_embed):
+        # Assert time embedding has correct shape
+        B, L, D = x.shape
+        assert time_embed.shape == (B, L, self.time_mlp[0].in_features), \
+            f"Expected time embedding shape (B, L, time_embed_dim)=({B}, {L}, {self.time_mlp[0].in_features}), got {tuple(time_embed.shape)}"
+        
         # Get adaptive scale and bias from time embedding
-        time_params = self.time_mlp(time_embed)
-        time_scale, time_bias = time_params.chunk(2, dim=-1)
+        time_params = self.time_mlp(time_embed)  # Shape: [B, L, hidden_dim * 2]
+        time_scale, time_bias = time_params.chunk(2, dim=-1)  # Each shape: [B, L, hidden_dim]
         
         # Combine with learned parameters
-        scale = self.scale * (1 + time_scale)
-        bias = self.bias + time_bias
+        scale = self.scale * (1 + time_scale)  # Shape: [B, L, hidden_dim]
+        bias = self.bias + time_bias  # Shape: [B, L, hidden_dim]
         
         # Apply layer normalization
         mean = x.mean(dim=-1, keepdim=True)
         var = x.var(dim=-1, keepdim=True, unbiased=False)
         
         x_norm = (x - mean) / torch.sqrt(var + 1e-5)
-        return x_norm * scale.unsqueeze(1) + bias.unsqueeze(1)
+        return x_norm * scale + bias
 
 class BidirectionalAttention(nn.Module):
     def __init__(self, hidden_dim, num_heads=4, dropout=0.1):
@@ -107,6 +112,9 @@ class BidirectionalTransformer(nn.Module):
         # Input projection
         self.input_proj = nn.Linear(frame_dim, hidden_dim)
         
+        # Sinusoidal positional embedding
+        self.pos_embed = SinusoidalPositionEmbedding(hidden_dim, sequence_length)
+        
         # Sinusoidal time embedding
         self.time_embed = nn.Sequential(
             SinusoidalTimeEmbedding(time_embed_dim),
@@ -125,13 +133,19 @@ class BidirectionalTransformer(nn.Module):
         self.output_proj = nn.Linear(hidden_dim, frame_dim)
         
     def forward(self, x, t):
-        B = x.shape[0]
+        B, L, _ = x.shape
         
-        # Project input
+        # Assert that t has the correct shape (batch_size, sequence_length)
+        assert t.shape == (B, L), f"Expected timestep shape (B, L)=({B}, {L}), got {tuple(t.shape)}"
+        
+        # Project input and add position embeddings
         x = self.input_proj(x)  # Shape: [B, L, D]
+        x = x + self.pos_embed(x)  # Add sinusoidal positional embeddings
         
-        # Time embedding
-        t_embed = self.time_embed(t)  # Shape: [B, time_embed_dim]
+        # Reshape t for embedding and embed each timestep
+        t_flat = t.reshape(-1)  # Shape: [B*L]
+        t_embed_flat = self.time_embed(t_flat)  # Shape: [B*L, time_embed_dim]
+        t_embed = t_embed_flat.reshape(B, L, self.time_embed_dim)  # Shape: [B, L, time_embed_dim]
         
         # Apply transformer blocks
         for block in self.blocks:
@@ -146,25 +160,48 @@ class BidirectionalTransformer(nn.Module):
         """Sample trajectories using Euler integration."""
         dt = 1.0 / num_steps
         current = noise.clone()
+        B, L, _ = current.shape
         
         with torch.no_grad():
             for step in range(num_steps):
-                t = torch.full((current.shape[0],), step * dt, device=current.device)
+                # Create timestep tensor with shape [B, L]
+                t = torch.full((B, L), step * dt, device=current.device)
                 velocity = self(current, t)
                 current = current + velocity * dt
                 
         return current
 
-class SinusoidalTimeEmbedding(nn.Module):
+class SinusoidalEmbedding(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.dim = dim
         
-    def forward(self, t):
-        device = t.device
+    def forward(self, x):
+        device = x.device
         half_dim = self.dim // 2
         embeddings = math.log(10000) / (half_dim - 1)
         embeddings = torch.exp(torch.arange(half_dim, device=device) * -embeddings)
-        embeddings = t[:, None] * embeddings[None, :]
+        embeddings = x[:, None] * embeddings[None, :]
         embeddings = torch.cat((embeddings.sin(), embeddings.cos()), dim=-1)
         return embeddings
+
+class SinusoidalPositionEmbedding(nn.Module):
+    def __init__(self, dim, sequence_length):
+        super().__init__()
+        self.dim = dim
+        self.sequence_length = sequence_length
+        
+    def forward(self, x):
+        device = x.device
+        positions = torch.arange(self.sequence_length, device=device)
+        half_dim = self.dim // 2
+        embeddings = math.log(10000) / (half_dim - 1)
+        embeddings = torch.exp(torch.arange(half_dim, device=device) * -embeddings)
+        embeddings = positions[:, None] * embeddings[None, :]
+        embeddings = torch.cat((embeddings.sin(), embeddings.cos()), dim=-1)
+        # Add batch dimension
+        embeddings = embeddings.unsqueeze(0)  # Shape: [1, L, D]
+        return embeddings.expand(x.shape[0], -1, -1)  # Shape: [B, L, D]
+
+class SinusoidalTimeEmbedding(SinusoidalEmbedding):
+    pass  # Just rename for clarity
