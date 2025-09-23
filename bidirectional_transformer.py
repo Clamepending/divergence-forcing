@@ -40,13 +40,15 @@ class TimeAdaptiveLayerNorm(nn.Module):
         return x_norm * scale + bias
 
 class BidirectionalAttention(nn.Module):
-    def __init__(self, hidden_dim, num_heads=4, dropout=0.1):
+    def __init__(self, hidden_dim, num_heads=4, dropout=0.1, use_causal_mask=False):
         super().__init__()
         assert hidden_dim % num_heads == 0
+        self.debug = True  # Will auto-disable after first debug print
         
         self.hidden_dim = hidden_dim
         self.num_heads = num_heads
         self.head_dim = hidden_dim // num_heads
+        self.use_causal_mask = use_causal_mask
         
         # QKV projection
         self.qkv = nn.Linear(hidden_dim, hidden_dim * 3)
@@ -64,8 +66,32 @@ class BidirectionalAttention(nn.Module):
         k = k.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
         v = v.view(B, L, self.num_heads, self.head_dim).transpose(1, 2)
         
-        # Attention without causal mask
+        # Compute attention scores
         scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_dim)
+        
+        # Apply causal mask if enabled
+        if self.use_causal_mask:
+            # Create causal mask (lower triangular)
+            mask = torch.triu(torch.ones(L, L, device=x.device), diagonal=1).bool()
+            
+            # Debug: Print mask shape and contents for first few samples
+            if hasattr(self, 'debug') and self.debug:
+                print("\nCausal Mask Shape:", mask.shape)
+                print("Causal Mask (1 means masked/can't attend, 0 means can attend):")
+                print(mask.int())
+                
+                # Also print attention pattern before masking
+                print("\nAttention Scores before mask (first head, first batch):")
+                print(torch.softmax(scores[0, 0], dim=-1))
+            
+            scores.masked_fill_(mask, float('-inf'))
+            
+            # Debug: Print masked attention pattern
+            if hasattr(self, 'debug') and self.debug:
+                print("\nAttention Scores after mask (first head, first batch):")
+                print(torch.softmax(scores[0, 0], dim=-1))
+                self.debug = False  # Only print once
+        
         attn = torch.softmax(scores, dim=-1)
         attn = self.dropout(attn)
         
@@ -75,10 +101,10 @@ class BidirectionalAttention(nn.Module):
         return x
 
 class TransformerBlock(nn.Module):
-    def __init__(self, hidden_dim, time_embed_dim, num_heads=4, dropout=0.1):
+    def __init__(self, hidden_dim, time_embed_dim, num_heads=4, dropout=0.1, use_causal_mask=False):
         super().__init__()
         self.ln1 = TimeAdaptiveLayerNorm(hidden_dim, time_embed_dim)
-        self.attn = BidirectionalAttention(hidden_dim, num_heads, dropout)
+        self.attn = BidirectionalAttention(hidden_dim, num_heads, dropout, use_causal_mask)
         self.ln2 = TimeAdaptiveLayerNorm(hidden_dim, time_embed_dim)
         self.mlp = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim * 4),
@@ -101,7 +127,8 @@ class BidirectionalTransformer(nn.Module):
         time_embed_dim=16,
         num_layers=3,
         num_heads=2,
-        dropout=0.1
+        dropout=0.1,
+        use_causal_mask=False
     ):
         super().__init__()
         self.frame_dim = frame_dim
@@ -125,7 +152,7 @@ class BidirectionalTransformer(nn.Module):
         
         # Transformer blocks
         self.blocks = nn.ModuleList([
-            TransformerBlock(hidden_dim, time_embed_dim, num_heads, dropout)
+            TransformerBlock(hidden_dim, time_embed_dim, num_heads, dropout, use_causal_mask)
             for _ in range(num_layers)
         ])
         
