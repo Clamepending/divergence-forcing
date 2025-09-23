@@ -99,7 +99,8 @@ def main(args):
         time_embed_dim=args.time_embed_dim,
         num_layers=args.num_layers,
         num_heads=args.num_heads,
-        dropout=args.dropout
+        dropout=args.dropout,
+        use_causal_mask=args.autoregressive
     ).to(device)
     
     optimizer = optim.Adam(model.parameters(), lr=args.learning_rate)
@@ -116,7 +117,7 @@ def main(args):
     
     # Save the model
     # Save with pickle protocol 2 for better compatibility
-    model_name = f"diffusion_forcing_bidirectional_transformer_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_layers}_heads{args.num_heads}.pt"
+    model_name = f"diffusion_forcing_{'autoregressive' if args.autoregressive else 'bidirectional'}_transformer_seq{args.sequence_length}_h{args.hidden_dim}_l{args.num_layers}_heads{args.num_heads}.pt"
     torch.save({
         'model_state_dict': model.state_dict(),
         'optimizer_state_dict': optimizer.state_dict(),
@@ -136,6 +137,7 @@ if __name__ == "__main__":
     parser.add_argument('--num_layers', type=int, default=3, help='Number of transformer layers')
     parser.add_argument('--num_heads', type=int, default=4, help='Number of attention heads')
     parser.add_argument('--dropout', type=float, default=0.1, help='Dropout rate')
+    parser.add_argument('--autoregressive', action='store_true', help='Use causal masking for autoregressive behavior')
     
     # Training parameters
     parser.add_argument('--batch_size', type=int, default=128, help='Training batch size')
