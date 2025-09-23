@@ -5,7 +5,7 @@ from tqdm import tqdm
 import numpy as np
 import os
 import argparse
-from dataset import SequenceDataset, UniformSineGenerator, ConstantPointGenerator
+from dataset import SequenceDataset, UniformSineGenerator, ConstantPointGenerator, AlternatingPointsGenerator
 from utils import plot_and_save_loss
 from bidirectional_transformer import BidirectionalTransformer
 
@@ -81,6 +81,10 @@ def main(args):
     if args.dataset_type == 'constant':
         point = torch.tensor([args.constant_x, args.constant_y])
         data_generator = ConstantPointGenerator(point, sequence_length=args.sequence_length)
+    elif args.dataset_type == 'alternating':
+        point1 = torch.tensor([args.point1_x, args.point1_y])
+        point2 = torch.tensor([args.point2_x, args.point2_y])
+        data_generator = AlternatingPointsGenerator(point1, point2, sequence_length=args.sequence_length)
     else:  # uniform_sine
         data_generator = UniformSineGenerator(sequence_length=args.sequence_length, amplitude=args.amplitude)
     
@@ -139,11 +143,15 @@ if __name__ == "__main__":
     parser.add_argument('--num_epochs', type=int, default=300, help='Number of training epochs')
     
     # Dataset parameters
-    parser.add_argument('--dataset_type', type=str, default='uniform_sine', choices=['uniform_sine', 'constant'], help='Type of dataset to use')
+    parser.add_argument('--dataset_type', type=str, default='uniform_sine', choices=['uniform_sine', 'constant', 'alternating'], help='Type of dataset to use')
     parser.add_argument('--sequence_length', type=int, default=5, help='Length of sequences')
     parser.add_argument('--amplitude', type=float, default=1.0, help='Amplitude of sine waves (for uniform_sine)')
     parser.add_argument('--constant_x', type=float, default=1.0, help='X coordinate for constant point (for constant)')
     parser.add_argument('--constant_y', type=float, default=1.0, help='Y coordinate for constant point (for constant)')
+    parser.add_argument('--point1_x', type=float, default=1.0, help='X coordinate for first point (for alternating)')
+    parser.add_argument('--point1_y', type=float, default=1.0, help='Y coordinate for first point (for alternating)')
+    parser.add_argument('--point2_x', type=float, default=-1.0, help='X coordinate for second point (for alternating)')
+    parser.add_argument('--point2_y', type=float, default=-1.0, help='Y coordinate for second point (for alternating)')
     parser.add_argument('--dataset_size', type=int, default=1000, help='Number of training sequences')
     
     args = parser.parse_args()

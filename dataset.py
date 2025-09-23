@@ -71,6 +71,34 @@ class SequenceDataset(Dataset):
         """
         return self.data_generator.generate_sequence()
 
+class AlternatingPointsGenerator(DataGenerator):
+    def __init__(self, point1: torch.Tensor, point2: torch.Tensor, sequence_length: int = 5):
+        """Initialize with two points to alternate between.
+        
+        Args:
+            point1 (torch.Tensor): Shape (2,) representing first 2D point
+            point2 (torch.Tensor): Shape (2,) representing second 2D point
+            sequence_length (int): Length of sequence to generate
+        """
+        self.point1 = point1
+        self.point2 = point2
+        self.sequence_length = sequence_length
+        
+    def generate_sequence(self) -> torch.Tensor:
+        # Randomly choose which point to start with
+        start_with_point1 = torch.rand(1).item() < 0.5
+        
+        # Create sequence by alternating points
+        sequence = []
+        for i in range(self.sequence_length):
+            # If starting with point1: even indices get point1
+            # If starting with point2: odd indices get point1
+            use_point1 = (i % 2 == 0) if start_with_point1 else (i % 2 == 1)
+            point = self.point1 if use_point1 else self.point2
+            sequence.append(point)
+            
+        return torch.stack(sequence)
+
 class UniformSineGenerator(DataGenerator):
     def __init__(self, sequence_length: int = 5, amplitude: float = 1.0):
         """Initialize uniform sine wave generator.
