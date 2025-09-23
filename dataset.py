@@ -14,16 +14,18 @@ class DataGenerator(ABC):
         pass
 
 class ConstantPointGenerator(DataGenerator):
-    def __init__(self, point: torch.Tensor):
+    def __init__(self, point: torch.Tensor, sequence_length: int = 5):
         """Initialize with a constant point to repeat.
         
         Args:
             point (torch.Tensor): Shape (2,) representing a 2D point
+            sequence_length (int): Length of sequence to generate
         """
         self.point = point
+        self.sequence_length = sequence_length
         
     def generate_sequence(self) -> torch.Tensor:
-        return self.point.repeat(5, 1)  # Repeat the point 5 times
+        return self.point.repeat(self.sequence_length, 1)  # Repeat the point sequence_length times
 
 class SineWaveGenerator(DataGenerator):
     def __init__(self, amplitude: float = 1.0, frequency: float = 1.0, phase: float = 0.0):

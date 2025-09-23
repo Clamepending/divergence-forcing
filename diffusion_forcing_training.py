@@ -5,7 +5,7 @@ from tqdm import tqdm
 import numpy as np
 import os
 import argparse
-from dataset import SequenceDataset, UniformSineGenerator
+from dataset import SequenceDataset, UniformSineGenerator, ConstantPointGenerator
 from utils import plot_and_save_loss
 from bidirectional_transformer import BidirectionalTransformer
 
@@ -78,7 +78,12 @@ def main(args):
     print(f"Using device: {device}")
     
     # Create dataset
-    data_generator = UniformSineGenerator(sequence_length=args.sequence_length, amplitude=args.amplitude)
+    if args.dataset_type == 'constant':
+        point = torch.tensor([args.constant_x, args.constant_y])
+        data_generator = ConstantPointGenerator(point, sequence_length=args.sequence_length)
+    else:  # uniform_sine
+        data_generator = UniformSineGenerator(sequence_length=args.sequence_length, amplitude=args.amplitude)
+    
     dataset = SequenceDataset(data_generator, size=args.dataset_size)
     train_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
     
@@ -134,8 +139,11 @@ if __name__ == "__main__":
     parser.add_argument('--num_epochs', type=int, default=300, help='Number of training epochs')
     
     # Dataset parameters
+    parser.add_argument('--dataset_type', type=str, default='uniform_sine', choices=['uniform_sine', 'constant'], help='Type of dataset to use')
     parser.add_argument('--sequence_length', type=int, default=5, help='Length of sequences')
-    parser.add_argument('--amplitude', type=float, default=1.0, help='Amplitude of sine waves')
+    parser.add_argument('--amplitude', type=float, default=1.0, help='Amplitude of sine waves (for uniform_sine)')
+    parser.add_argument('--constant_x', type=float, default=1.0, help='X coordinate for constant point (for constant)')
+    parser.add_argument('--constant_y', type=float, default=1.0, help='Y coordinate for constant point (for constant)')
     parser.add_argument('--dataset_size', type=int, default=1000, help='Number of training sequences')
     
     args = parser.parse_args()

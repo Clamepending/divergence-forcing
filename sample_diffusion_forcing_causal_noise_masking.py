@@ -103,27 +103,34 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # Load model
+    # Load model configuration from checkpoint
+    checkpoint = torch.load(args.model_path, weights_only=False)
+    model_args = checkpoint['args']
+    
     model = BidirectionalTransformer(
         frame_dim=2,
-        sequence_length=5,
-        hidden_dim=128,
-        time_embed_dim=128,  # Match the training config
-        num_layers=3,
-        num_heads=4,
-        dropout=0.1
+        sequence_length=model_args.sequence_length,
+        hidden_dim=model_args.hidden_dim,
+        time_embed_dim=model_args.time_embed_dim,
+        num_layers=model_args.num_layers,
+        num_heads=model_args.num_heads,
+        dropout=model_args.dropout
     ).to(device)
     
-    checkpoint = torch.load(args.model_path, weights_only=False)
     model.load_state_dict(checkpoint['model_state_dict'])
     
     # Create visuals directory
     os.makedirs("visuals", exist_ok=True)
     
     # Sample trajectories
+    # Get sequence length from saved model args
+    model_args = checkpoint['args']
+    sequence_length = model_args.sequence_length
+    
     trajectories, noise_levels = sample_trajectories_causal_noise_masking(
         model,
         num_samples=args.num_samples,
-        sequence_length=5,
+        sequence_length=sequence_length,
         frame_dim=2,
         sequential_noise_gap=args.sequential_noise_gap,
         num_denoising_steps=args.num_denoising_steps,
