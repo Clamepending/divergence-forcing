@@ -98,7 +98,6 @@ class AR_Transformer(nn.Module):
     def __init__(
         self,
         frame_dim=2,
-        sequence_length=5,
         hidden_dim=8,
         time_embed_dim=16,
         num_layers=3,
@@ -107,7 +106,6 @@ class AR_Transformer(nn.Module):
     ):
         super().__init__()
         self.frame_dim = frame_dim
-        self.sequence_length = sequence_length
         self.hidden_dim = hidden_dim
         self.time_embed_dim = time_embed_dim
         

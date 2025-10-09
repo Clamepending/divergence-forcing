@@ -73,24 +73,7 @@ class BidirectionalAttention(nn.Module):
         if self.use_causal_mask:
             # Create causal mask (lower triangular)
             mask = torch.triu(torch.ones(L, L, device=x.device), diagonal=1).bool()
-            
-            # Debug: Print mask shape and contents for first few samples
-            if hasattr(self, 'debug') and self.debug:
-                print("\nCausal Mask Shape:", mask.shape)
-                print("Causal Mask (1 means masked/can't attend, 0 means can attend):")
-                print(mask.int())
-                
-                # Also print attention pattern before masking
-                print("\nAttention Scores before mask (first head, first batch):")
-                print(torch.softmax(scores[0, 0], dim=-1))
-            
             scores.masked_fill_(mask, float('-inf'))
-            
-            # Debug: Print masked attention pattern
-            if hasattr(self, 'debug') and self.debug:
-                print("\nAttention Scores after mask (first head, first batch):")
-                print(torch.softmax(scores[0, 0], dim=-1))
-                self.debug = False  # Only print once
         
         attn = torch.softmax(scores, dim=-1)
         attn = self.dropout(attn)

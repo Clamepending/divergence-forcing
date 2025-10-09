@@ -159,3 +159,13 @@ cython_debug/
 #  https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
 #  and add them here:
 .idea/
+
+# Large datasets - Do not track
+videodata_experiment/UCF-101/
+videodata_experiment/UCF101_simple/
+videodata_experiment/UCF101_simple_tokenized/
+videodata_experiment/*.rar
+videodata_experiment/sample_frames/
+
+# VAE visualization outputs
+videodata_experiment/vae_visualization.png
