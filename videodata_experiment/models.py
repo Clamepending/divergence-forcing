@@ -319,3 +319,283 @@ def get_1d_sincos_pos_embed_from_grid(embed_dim, pos):
 
     emb = np.concatenate([emb_sin, emb_cos], axis=1)  # (M, D)
     return emb
+
+
+#################################################################################
+#                          Video DiT Helper Functions                           #
+#################################################################################
+
+def framewise_patch_embed(patch_embed, x):
+    """
+    Apply 2D patch embedding independently to each frame in a video.
+    
+    Args:
+        patch_embed: PatchEmbed module from timm (expects 2D images)
+        x: (N, C, T, H, W) video tensor
+        
+    Returns:
+        tokens: (N, T*P, D) where P = H*W/patch_size^2 is patches per frame
+        T: number of frames (returned for later use in unpatchify)
+        
+    Implementation:
+        1. Rearrange to (N, T, C, H, W) - put time dimension first
+        2. Merge batch and time: (N*T, C, H, W) - treat each frame as a separate image
+        3. Apply 2D patch embedding: (N*T, P, D)
+        4. Reshape back to (N, T, P, D) then flatten to (N, T*P, D)
+        
+    This allows us to reuse the existing 2D PatchEmbed without modification.
+    """
+    N, C, T, H, W = x.shape
+    x = x.permute(0, 2, 1, 3, 4)        # (N, T, C, H, W)
+    x = x.reshape(N*T, C, H, W)         # merge time into batch
+    tokens = patch_embed(x)             # (N*T, P, D) where P = H*W/patch_size^2
+    tokens = tokens.view(N, T, -1, tokens.shape[-1])  # (N, T, P, D)
+    tokens = tokens.reshape(N, T * tokens.shape[2], tokens.shape[3])  # (N, T*P, D)
+    return tokens, T
+
+
+def get_1d_sincos_time_embed(embed_dim, T):
+    """
+    Create 1D sinusoidal temporal positional embeddings for video frames.
+    
+    Args:
+        embed_dim: embedding dimension (must be even)
+        T: number of time steps (frames)
+        
+    Returns:
+        emb: (T, embed_dim) numpy array of temporal positional embeddings
+        
+    This is analogous to get_1d_sincos_pos_embed_from_grid but specifically
+    for temporal dimension. Each frame gets a unique temporal embedding based
+    on its frame index (0, 1, 2, ..., T-1).
+    """
+    assert embed_dim % 2 == 0
+    omega = np.arange(embed_dim // 2, dtype=np.float64)
+    omega = 1.0 / (10000 ** (omega / (embed_dim // 2)))
+    t = np.arange(T, dtype=np.float64)[:, None]  # (T, 1)
+    out = t @ omega[None, :]                     # (T, D/2)
+    emb = np.concatenate([np.sin(out), np.cos(out)], axis=1)  # (T, D)
+    return emb
+
+
+def add_spatiotemporal_pos(x, spatial_pe, T):
+    """
+    Add combined spatial and temporal positional encodings to video tokens.
+    
+    Args:
+        x: (N, T*P, D) - tokenized video (T frames, P patches per frame)
+        spatial_pe: (1, P, D) - 2D spatial positional encoding for one frame
+        T: number of frames
+        
+    Returns:
+        x with added positional encodings: (N, T*P, D)
+        
+    Implementation:
+        1. Spatial PE: Repeat the per-frame spatial encoding for all T frames
+           - Original: (1, P, D) describes position within one frame
+           - Extended: (1, T*P, D) - same spatial pattern repeated T times
+           
+        2. Temporal PE: Create frame-index encoding and repeat for all patches
+           - Create: (T, D) - one encoding per frame
+           - Repeat each for P patches: (1, T*P, D)
+           - Pattern: [frame0]*P, [frame1]*P, ..., [frameT-1]*P
+           
+        3. Sum all three: tokens + spatial + temporal
+           - Each token knows: its position within frame (spatial) + which frame (temporal)
+    """
+    N, L, D = x.shape
+    P = spatial_pe.shape[1]
+    assert L % P == 0 and (L // P) == T, f"Token length {L} must be T*P where T={T} and P={P}"
+
+    # Spatial PE: repeat per-frame spatial encoding for all frames
+    spatial = spatial_pe.repeat(1, T, 1)  # (1, T*P, D)
+
+    # Temporal PE: create frame embeddings and repeat for all patches in each frame
+    time_pe = torch.from_numpy(get_1d_sincos_time_embed(D, T)).float().to(x.device)  # (T, D)
+    time_pe = time_pe[:, None, :].repeat(1, P, 1).reshape(1, T*P, D)  # (1, T*P, D)
+
+    return x + spatial + time_pe
+
+
+def unpatchify_video(x, T, patch_size, out_channels):
+    """
+    Convert sequence of patch tokens back to video format.
+    
+    Args:
+        x: (N, T*P, patch_size^2 * out_channels) - output from final layer
+        T: number of frames
+        patch_size: size of each patch
+        out_channels: number of output channels
+        
+    Returns:
+        video: (N, out_channels, T, H, W)
+        
+    Implementation (reverse of patchify):
+        1. Reshape to (N, T, h, w, patch_size, patch_size, out_channels)
+           where h*w = P (number of patches per frame)
+        2. Permute to (N, out_channels, T, h, patch_size, w, patch_size)
+        3. Reshape to (N, out_channels, T, H, W) where H = h*patch_size
+        
+    This is the video version of DiT's unpatchify method.
+    """
+    N, L, D = x.shape
+    p = patch_size
+    c = out_channels
+    P = L // T  # patches per frame
+    h = w = int(P ** 0.5)
+    assert h * w == P, f"Patches per frame {P} must be a perfect square"
+
+    x = x.view(N, T, h, w, p, p, c)            # (N, T, h, w, p, p, C)
+    x = x.permute(0, 6, 1, 2, 4, 3, 5)         # (N, C, T, h, p, w, p)
+    x = x.reshape(N, c, T, h*p, w*p)           # (N, C, T, H, W)
+    return x
+
+
+#################################################################################
+#                              Video DiT Model                                  #
+#################################################################################
+
+class VideoDiT(DiT):
+    """
+    Video Diffusion Transformer - extends DiT to handle video inputs.
+    
+    Key differences from DiT:
+        - Input: (N, C, T, H, W) instead of (N, C, H, W)
+        - Output: (N, out_channels, T, H, W) instead of (N, out_channels, H, W)
+        - Positional encoding: spatial + temporal instead of just spatial
+        - Patch embedding: applied frame-wise
+        - Transformer blocks: unchanged (attention now over T*P tokens)
+        
+    The model processes videos by:
+        1. Treating each frame independently for patch embedding
+        2. Creating a long sequence of T*P tokens (T frames × P patches/frame)
+        3. Adding both spatial (within-frame) and temporal (across-frame) position info
+        4. Running standard transformer blocks (attention mixes space and time)
+        5. Unpatchifying back to video format
+    """
+    
+    def __init__(
+        self,
+        input_size=32,
+        patch_size=2,
+        in_channels=4,
+        hidden_size=1152,
+        depth=28,
+        num_heads=16,
+        mlp_ratio=4.0,
+        class_dropout_prob=0.1,
+        num_classes=1000,
+        learn_sigma=True,
+    ):
+        # Initialize parent DiT class - this sets up all the transformer blocks,
+        # embedders, and most of the architecture
+        super().__init__(
+            input_size=input_size,
+            patch_size=patch_size,
+            in_channels=in_channels,
+            hidden_size=hidden_size,
+            depth=depth,
+            num_heads=num_heads,
+            mlp_ratio=mlp_ratio,
+            class_dropout_prob=class_dropout_prob,
+            num_classes=num_classes,
+            learn_sigma=learn_sigma,
+        )
+        
+        # Rename pos_embed to spatial_pos_embed for clarity
+        # This is the 2D spatial positional encoding for patches within a single frame
+        # Shape: (1, P, hidden_size) where P = (input_size/patch_size)^2
+        self.spatial_pos_embed = self.pos_embed
+        delattr(self, 'pos_embed')  # Remove the old name to avoid confusion
+        
+        # Note: spatial_pos_embed is already initialized by parent's initialize_weights()
+        # It contains the 2D sinusoidal position embeddings for a single frame
+        
+    def unpatchify(self, x, T):
+        """
+        Override parent's unpatchify to handle video format.
+        
+        Args:
+            x: (N, T*P, patch_size^2 * out_channels)
+            T: number of frames
+            
+        Returns:
+            video: (N, out_channels, T, H, W)
+        """
+        return unpatchify_video(x, T, self.patch_size, self.out_channels)
+    
+    def forward(self, x, t, y):
+        """
+        Forward pass of VideoDiT.
+        
+        Args:
+            x: (N, C, T, H, W) - video input (T frames of H×W images)
+            t: (N,) - diffusion timestep for each video in batch
+            y: (N,) - class label for each video in batch
+            
+        Returns:
+            (N, out_channels, T, H, W) - predicted noise or velocity
+            
+        Shape transformations:
+            1. Input: (N, C, T, H, W)
+            2. After framewise_patch_embed: (N, T*P, hidden_size)
+            3. After adding pos encodings: (N, T*P, hidden_size)
+            4. After transformer blocks: (N, T*P, hidden_size)
+            5. After final_layer: (N, T*P, patch_size^2 * out_channels)
+            6. After unpatchify: (N, out_channels, T, H, W)
+        """
+        # Step 1: Apply patch embedding to each frame independently
+        # Input: (N, C, T, H, W) → Output: (N, T*P, hidden_size)
+        tokens, T_frames = framewise_patch_embed(self.x_embedder, x)
+        
+        # Step 2: Add spatial and temporal positional encodings
+        # Tokens get both "where in frame" (spatial) and "which frame" (temporal) info
+        tokens = add_spatiotemporal_pos(tokens, self.spatial_pos_embed, T_frames)
+        
+        # Step 3: Embed conditioning information (same as DiT)
+        t_emb = self.t_embedder(t)                   # (N, hidden_size)
+        y_emb = self.y_embedder(y, self.training)    # (N, hidden_size)
+        c = t_emb + y_emb                            # (N, hidden_size)
+        
+        # Step 4: Apply transformer blocks
+        # Attention is now over T*P tokens, naturally mixing spatial and temporal info
+        for block in self.blocks:
+            tokens = block(tokens, c)                # (N, T*P, hidden_size)
+        
+        # Step 5: Final layer - predict output for each patch
+        tokens = self.final_layer(tokens, c)         # (N, T*P, patch_size^2 * out_channels)
+        
+        # Step 6: Reshape tokens back to video format
+        video_out = self.unpatchify(tokens, T_frames)  # (N, out_channels, T, H, W)
+        
+        return video_out
+    
+    def forward_with_cfg(self, x, t, y, cfg_scale):
+        """
+        Forward pass with classifier-free guidance for video generation.
+        
+        Args:
+            x: (N, C, T, H, W) - video input
+            t: (N,) - diffusion timesteps
+            y: (N,) - class labels (first half conditional, second half unconditional)
+            cfg_scale: scalar for guidance strength
+            
+        Returns:
+            (N, out_channels, T, H, W) - guided predictions
+            
+        This extends DiT's CFG to videos. The structure is the same:
+        - Batch first half with itself
+        - Get conditional and unconditional predictions
+        - Interpolate: uncond + scale * (cond - uncond)
+        """
+        half = x[: len(x) // 2]
+        combined = torch.cat([half, half], dim=0)
+        model_out = self.forward(combined, t, y)
+        
+        # Apply classifier-free guidance on first 3 channels (or all in_channels)
+        # This matches DiT's default behavior for compatibility
+        eps, rest = model_out[:, :3], model_out[:, 3:]
+        cond_eps, uncond_eps = torch.split(eps, len(eps) // 2, dim=0)
+        half_eps = uncond_eps + cfg_scale * (cond_eps - uncond_eps)
+        eps = torch.cat([half_eps, half_eps], dim=0)
+        return torch.cat([eps, rest], dim=1)
